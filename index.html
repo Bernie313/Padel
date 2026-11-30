@@ -1767,13 +1767,21 @@ function escArrow(ci,isTop){
   return isTop?'⬆️':'=';             // Cancha 3: top sube, resto se mantiene
 }
 function escShare(){
-  const e=currentEsc,w=escWeekView,wk=e.weeks[w],ranked=wkRanked(wk);
+  const e=currentEsc,w=escWeekView,wk=e.weeks[w],ranked=wkRanked(wk),nm=pi=>e.players[pi];
   let t=`🪜 *${e.name}* — Semana ${w+1}\n`;
   wkCourts(wk).forEach((court,ci)=>{
+    t+=`\n*Cancha ${ci+1}*\n`;
+    // Las partidas (3 sets): quién jugó con quién y el marcador
+    courtSets(court).forEach((set,si)=>{
+      const sc=escGetScore(e,w,ci,si)||{};
+      const res=(sc.a!=null&&sc.b!=null)?`*${sc.a}-${sc.b}*`:'vs';
+      t+=`${nm(set.teamA[0])} & ${nm(set.teamA[1])}  ${res}  ${nm(set.teamB[0])} & ${nm(set.teamB[1])}\n`;
+    });
+    // Posiciones de la cancha con flechas
     const st=courtStandings(e,w,ci);
     const order=(wk.closed&&ranked)?ranked[ci].map(pi=>st.find(x=>x.pi===pi)||{pi,games:0}):st;
-    t+=`\n*Cancha ${ci+1}*\n`;
-    order.forEach((r,pos)=>{t+=`${escArrow(ci,pos<2)} ${e.players[r.pi]} — ${r.games} juegos\n`;});
+    t+=`—\n`;
+    order.forEach((r,pos)=>{t+=`${escArrow(ci,pos<2)} ${nm(r.pi)} — ${r.games} juegos\n`;});
   });
   t+=`\n⬆️ sube · = se mantiene · ⬇️ baja`;
   share(t);
@@ -1789,7 +1797,7 @@ function escShareTable(){
 migrate();
 cloudConnect();
 purgeOldTrash();
-logEvent('app:abierta','v18');
+logEvent('app:abierta','v19');
 goHome();
 if('serviceWorker'in navigator && location.protocol.startsWith('http')){
   navigator.serviceWorker.register('sw.js').catch(()=>{});
