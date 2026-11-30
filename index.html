@@ -1671,6 +1671,7 @@ function escWeekHtml(esc){
     });
   });
   h+=`<div id="escCloseArea">${escCloseAreaHtml(esc,w,wk)}</div>`;
+  h+=`<button class="btn secondary" onclick="escShareFixture()">📋 Compartir partidas (sin resultados)</button>`;
   h+=`<button class="btn wa" onclick="escShare()">📤 Compartir resultados</button>`;
   return h;
 }
@@ -1766,6 +1767,20 @@ function escArrow(ci,isTop){
   if(ci===1)return isTop?'⬆️':'⬇️';  // Cancha 2: top sube, resto baja
   return isTop?'⬆️':'=';             // Cancha 3: top sube, resto se mantiene
 }
+// Solo las partidas (los 3 sets por cancha), para pasar antes de jugar.
+function escShareFixture(){
+  const e=currentEsc,w=escWeekView,wk=e.weeks[w],nm=pi=>e.players[pi];
+  let t=`🪜 *${e.name}* — Semana ${w+1} · *Partidas*\n`;
+  wkCourts(wk).forEach((court,ci)=>{
+    t+=`\n*Cancha ${ci+1}*\n`;
+    courtSets(court).forEach((set,si)=>{
+      const sc=escGetScore(e,w,ci,si)||{};
+      const res=(sc.a!=null&&sc.b!=null)?`*${sc.a}-${sc.b}*`:'vs';
+      t+=`Set ${si+1}: ${nm(set.teamA[0])} & ${nm(set.teamA[1])}  ${res}  ${nm(set.teamB[0])} & ${nm(set.teamB[1])}\n`;
+    });
+  });
+  share(t);
+}
 function escShare(){
   const e=currentEsc,w=escWeekView,wk=e.weeks[w],ranked=wkRanked(wk),nm=pi=>e.players[pi];
   let t=`🪜 *${e.name}* — Semana ${w+1}\n`;
@@ -1797,7 +1812,7 @@ function escShareTable(){
 migrate();
 cloudConnect();
 purgeOldTrash();
-logEvent('app:abierta','v19');
+logEvent('app:abierta','v20');
 goHome();
 if('serviceWorker'in navigator && location.protocol.startsWith('http')){
   navigator.serviceWorker.register('sw.js').catch(()=>{});
