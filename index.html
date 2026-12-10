@@ -1489,8 +1489,10 @@ function weekGames(esc,w){
   return g;
 }
 function courtStandings(esc,w,ci){
-  const court=wkCourts(esc.weeks[w])[ci]||[],g=weekGames(esc,w);
-  return court.map(pi=>{const x=g[pi]||{g:0,l:0};return{pi,games:x.g,dif:x.g-x.l};}).sort((a,b)=>b.games-a.games||b.dif-a.dif);
+  const court=wkCourts(esc.weeks[w])[ci]||[],g=weekGames(esc,w),pen=(esc.weeks[w]||{}).penal||{};
+  // Un jugador penalizado va SIEMPRE al último de su cancha (no importa los juegos del profe)
+  return court.map(pi=>{const x=g[pi]||{g:0,l:0};return{pi,games:x.g,dif:x.g-x.l,penal:!!pen[pi]};})
+    .sort((a,b)=>(a.penal?1:0)-(b.penal?1:0)||b.games-a.games||b.dif-a.dif);
 }
 function weekFilled(esc,w){
   const wk=esc.weeks[w];if(!wk||!courtFull(wk))return 0;
@@ -1502,18 +1504,24 @@ function escFate(ci,isTop){
   if(ci===1)return isTop?'⬆️ Sube a C1':'⬇️ Baja a C3';
   return isTop?'⬆️ Sube a C2':'Permanece en C3';
 }
+function escPenalFate(ci,mode){
+  const dbl=mode==='double';
+  if(ci===0)return dbl?'⬇️ Baja a C3':'⬇️ Baja a C2';
+  if(ci===1)return '⬇️ Baja a C3';
+  return 'Permanece en C3';
+}
 // Tabla acumulada de la temporada
 function escStandings(esc){
   const s=esc.players.map((nm,i)=>({pi:i,name:nm,games:0,lost:0,weeksC1:0,ascensos:0}));
   const byPi=pi=>s.find(z=>z.pi===pi);
   esc.weeks.forEach((wk,w)=>{
     if(!wk)return;
-    const wg=weekGames(esc,w);
-    s.forEach(r=>{const x=wg[r.pi];if(x){r.games+=x.g;r.lost+=x.l;}});
+    const wg=weekGames(esc,w),pen=wk.penal||{};
+    s.forEach(r=>{if(pen[r.pi])return;const x=wg[r.pi];if(x){r.games+=x.g;r.lost+=x.l;}}); // penalizado: 0 al acumulado
     if(wk.closed){
-      wkCourts(wk)[0].forEach(pi=>{const r=byPi(pi);if(r)r.weeksC1++;});
+      wkCourts(wk)[0].forEach(pi=>{if(pen[pi])return;const r=byPi(pi);if(r)r.weeksC1++;});
       const rk=wkRanked(wk)||[[],[],[]];
-      [1,2].forEach(ci=>rk[ci].slice(0,2).forEach(pi=>{const r=byPi(pi);if(r)r.ascensos++;}));
+      [1,2].forEach(ci=>rk[ci].slice(0,2).forEach(pi=>{if(pen[pi])return;const r=byPi(pi);if(r)r.ascensos++;}));
     }
   });
   s.forEach(r=>r.dif=r.games-r.lost);
@@ -1592,6 +1600,11 @@ function escSetSub(pi,name){
   name=(name||'').trim();if(name)wk.subs[pi]=name;else delete wk.subs[pi];
   saveTournamentLocal(currentEsc);escPushStruct();renderEscalera();
 }
+function escSetPenal(pi,mode){
+  const wk=currentEsc.weeks[escWeekView];if(!wk.penal)wk.penal={};
+  if(mode==='normal'||mode==='double')wk.penal[pi]=mode;else delete wk.penal[pi];
+  saveTournamentLocal(currentEsc);escPushStruct();logEvent('escalera:penal',currentEsc.id+' '+currentEsc.players[pi]+' '+(mode||'quitada'));renderEscalera();
+}
 
 /* ---- Cerrar semana (ascensos/descensos) ---- */
 function escCloseWeek(){
@@ -1599,14 +1612,23 @@ function escCloseWeek(){
   if(!weekComplete(esc,w)){toast('Faltan sets por cargar ('+weekFilled(esc,w)+'/9)');return;}
   const orders=[],ties=[];
   for(let ci=0;ci<3;ci++){const st=courtStandings(esc,w,ci);orders[ci]=st.map(x=>x.pi);
-    if(st[1].games===st[2].games&&st[1].dif===st[2].dif)ties.push(ci);}
+    if(!st[1].penal&&!st[2].penal&&st[1].games===st[2].games&&st[1].dif===st[2].dif)ties.push(ci);}
   const finalize=()=>{
     const wk=esc.weeks[w],rankPos=new Array(12).fill(0);
     orders.forEach(ord=>ord.forEach((pi,pos)=>rankPos[pi]=pos));
     wk.rankPos=rankPos;wk.closed=true;wk.closedAt=Date.now();
     if(w+1<esc.numWeeks){
       const top=ci=>orders[ci].slice(0,2),bot=ci=>orders[ci].slice(2,4);
-      const nc1=top(0).concat(top(1)),nc2=bot(0).concat(top(2)),nc3=bot(1).concat(bot(2));
+      let nc1=top(0).concat(top(1)),nc2=bot(0).concat(top(2)),nc3=bot(1).concat(bot(2));
+      // Doble descenso: un penalizado "double" que iría a C2 baja a C3; para cuadrar 4-4-4,
+      // sube de rebote el de más juegos de los que bajaban a C3 (que no esté penalizado).
+      const pen=wk.penal||{},g=weekGames(esc,w);
+      Object.keys(pen).forEach(k=>{
+        if(pen[k]!=='double')return;const pi=+k,i2=nc2.indexOf(pi);if(i2<0)return;
+        const cand=nc3.filter(x=>!pen[x]);if(!cand.length)return;
+        cand.sort((a,b)=>((g[b]||{g:0}).g-(g[a]||{g:0}).g));const rep=cand[0];
+        nc2.splice(i2,1);nc2.push(rep);nc3=nc3.filter(x=>x!==rep);nc3.push(pi);
+      });
       const assign=new Array(12).fill(-1);
       nc1.forEach(pi=>assign[pi]=0);nc2.forEach(pi=>assign[pi]=1);nc3.forEach(pi=>assign[pi]=2);
       esc.weeks[w+1]={assign,subs:{},closed:false,ready:true};esc.currentWeek=w+1;
@@ -1656,6 +1678,7 @@ function escWeekHtml(esc){
   if(wk.closed)h+=`<div class="lockbar">🔒 Semana ${w+1} cerrada — resultados bloqueados</div>`;
   else if(weekFilled(esc,w)===0)h+=`<button class="btn secondary" style="margin-top:0;margin-bottom:12px" onclick="escRedraw()">🎲 Rehacer sorteo</button>`;
   h+=escSubsHtml(esc,wk);
+  h+=escPenalHtml(esc,wk);
   courts.forEach((court,ci)=>{
     h+=`<div class="round-h"><span class="num">${ci+1}</span><span class="ttl">Cancha ${ci+1}</span></div>`;
     h+=`<div class="card" id="escStand-${ci}" style="padding:0;overflow:hidden">${escStandCard(esc,w,ci,wk,ranked)}</div>`;
@@ -1676,13 +1699,14 @@ function escWeekHtml(esc){
   return h;
 }
 function escStandCard(esc,w,ci,wk,ranked){
-  const st=courtStandings(esc,w,ci);
-  const order=(wk.closed&&ranked)?ranked[ci].map(pi=>st.find(x=>x.pi===pi)||{pi,games:0,dif:0}):st;
+  const st=courtStandings(esc,w,ci),pen=wk.penal||{};
+  const order=(wk.closed&&ranked)?ranked[ci].map(pi=>st.find(x=>x.pi===pi)||{pi,games:0,dif:0,penal:!!pen[pi]}):st;
   let h=`<table class="tbl-compact"><tbody>`;
-  order.forEach((r,pos)=>{const isTop=pos<2;
-    h+=`<tr class="${pos===0?'top1':''}"><td class="n">${pos+1}</td><td class="nm-cell">${esc2(escPlayerName(esc,w,r.pi))}</td>
-      <td class="pts" style="text-align:right">${r.games}</td>
-      <td style="text-align:right;font-size:10px;color:${isTop?'var(--green-l)':'var(--muted)'}">${escFate(ci,isTop)}</td></tr>`;});
+  order.forEach((r,pos)=>{const isTop=pos<2, pz=!!pen[r.pi];
+    const fate = pz ? ('⚠️ 0 · '+escPenalFate(ci,pen[r.pi])) : escFate(ci,isTop);
+    h+=`<tr class="${pos===0?'top1':''}"><td class="n">${pos+1}</td><td class="nm-cell">${esc2(escPlayerName(esc,w,r.pi))}${pz?' ⚠️':''}</td>
+      <td class="pts" style="text-align:right${pz?';text-decoration:line-through;opacity:.6':''}">${r.games}</td>
+      <td style="text-align:right;font-size:10px;color:${pz?'var(--red)':isTop?'var(--green-l)':'var(--muted)'}">${fate}</td></tr>`;});
   return h+`</tbody></table>`;
 }
 function escCloseAreaHtml(esc,w,wk){
@@ -1743,6 +1767,20 @@ function escSubsHtml(esc,wk){
       <input style="max-width:150px" placeholder="suplente…" value="${esc2(subs[pi]||'')}" onchange="escSetSub(${pi},this.value)"/></div>`).join('')}
   </details>`;
 }
+function escPenalHtml(esc,wk){
+  if(wk.closed){const ps=Object.entries(wk.penal||{});if(!ps.length)return '';
+    return `<p class="muted center">⚠️ Penalizados: ${ps.map(([pi,m])=>esc2(esc.players[pi])+' (0, '+(m==='double'?'bajó 2':'bajó 1')+')').join(' · ')}</p>`;}
+  const pen=wk.penal||{},count=Object.keys(pen).length;
+  return `<details class="card" style="padding:10px"><summary style="cursor:pointer;color:var(--muted)">⚠️ Penalizaciones${count?' ('+count+')':''}</summary>
+    <p class="muted" style="margin:8px 0">Para quien faltó sin avisar: suma <b>0</b> esa semana y baja de cancha. "Baja 2" = doble descenso (otro jugador sube de rebote para cuadrar las canchas 4-4-4).</p>
+    ${esc.players.map((nm,pi)=>`<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><span style="flex:1;font-size:13px">${esc2(nm)}</span>
+      <select onchange="escSetPenal(${pi},this.value)">
+        <option value="">—</option>
+        <option value="normal"${pen[pi]==='normal'?' selected':''}>0 y baja 1</option>
+        <option value="double"${pen[pi]==='double'?' selected':''}>0 y baja 2</option>
+      </select></div>`).join('')}
+  </details>`;
+}
 function escTableHtml(esc){
   const st=escStandings(esc);
   let h=`<div class="card" style="padding:0;overflow-x:auto"><table class="tbl-compact"><thead><tr>
@@ -1793,10 +1831,13 @@ function escShare(){
       t+=`${nm(set.teamA[0])} & ${nm(set.teamA[1])}  ${res}  ${nm(set.teamB[0])} & ${nm(set.teamB[1])}\n`;
     });
     // Posiciones de la cancha con flechas
-    const st=courtStandings(e,w,ci);
-    const order=(wk.closed&&ranked)?ranked[ci].map(pi=>st.find(x=>x.pi===pi)||{pi,games:0}):st;
+    const st=courtStandings(e,w,ci),pen=wk.penal||{};
+    const order=(wk.closed&&ranked)?ranked[ci].map(pi=>st.find(x=>x.pi===pi)||{pi,games:0,penal:!!pen[pi]}):st;
     t+=`—\n`;
-    order.forEach((r,pos)=>{t+=`${escArrow(ci,pos<2)} ${nm(r.pi)} — ${r.games} juegos\n`;});
+    order.forEach((r,pos)=>{
+      if(pen[r.pi])t+=`⚠️ ${nm(r.pi)} — 0 juegos (penalizado)\n`;
+      else t+=`${escArrow(ci,pos<2)} ${nm(r.pi)} — ${r.games} juegos\n`;
+    });
   });
   t+=`\n⬆️ sube · = se mantiene · ⬇️ baja`;
   share(t);
@@ -1812,7 +1853,7 @@ function escShareTable(){
 migrate();
 cloudConnect();
 purgeOldTrash();
-logEvent('app:abierta','v20');
+logEvent('app:abierta','v21');
 goHome();
 if('serviceWorker'in navigator && location.protocol.startsWith('http')){
   navigator.serviceWorker.register('sw.js').catch(()=>{});
