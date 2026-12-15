@@ -1652,6 +1652,19 @@ function escCloseWeek(){
 function escCloseConfirm(){
   modalConfirm('¿Cerrar la semana '+(escWeekView+1)+'?\nSe calculan ascensos/descensos y se arma la siguiente. Quedará bloqueada.',escCloseWeek);
 }
+// Reabrir la ÚLTIMA semana (la de más alto índice) para corregir un resultado.
+// Solo la última: reabrir una anterior rearmaría todas las que vienen después.
+function escReopenWeek(){
+  const w=escWeekView,esc=currentEsc,wk=esc.weeks[w];
+  if(!wk||!wk.closed)return;
+  if(w!==esc.weeks.length-1){toast('Solo se puede reabrir la última semana (las anteriores ya armaron las siguientes).');return;}
+  modalConfirm('¿Reabrir la semana '+(w+1)+' para corregir un resultado?\nSe desbloquean los marcadores; luego la vuelves a cerrar.',()=>{
+    wk.closed=false;delete wk.rankPos;delete wk.closedAt;esc.finished=false;esc.currentWeek=w;
+    saveTournamentLocal(esc);escPushStruct();
+    logEvent('escalera:reabrir',esc.id+' S'+(w+1));
+    renderEscalera();toast('Semana '+(w+1)+' reabierta — corrige y vuelve a cerrar 🔓');
+  });
+}
 
 /* ---- Vistas ---- */
 function renderEscalera(){
@@ -1696,6 +1709,8 @@ function escWeekHtml(esc){
   h+=`<div id="escCloseArea">${escCloseAreaHtml(esc,w,wk)}</div>`;
   h+=`<button class="btn secondary" onclick="escShareFixture()">📋 Compartir partidas (sin resultados)</button>`;
   h+=`<button class="btn wa" onclick="escShare()">📤 Compartir resultados</button>`;
+  if(wk.closed && w===esc.weeks.length-1)
+    h+=`<button class="btn secondary" style="border-color:var(--gold);color:var(--gold)" onclick="escReopenWeek()">🔓 Reabrir semana ${w+1} (corregir un resultado)</button>`;
   return h;
 }
 function escStandCard(esc,w,ci,wk,ranked){
@@ -1853,7 +1868,7 @@ function escShareTable(){
 migrate();
 cloudConnect();
 purgeOldTrash();
-logEvent('app:abierta','v21');
+logEvent('app:abierta','v22');
 goHome();
 if('serviceWorker'in navigator && location.protocol.startsWith('http')){
   navigator.serviceWorker.register('sw.js').catch(()=>{});
